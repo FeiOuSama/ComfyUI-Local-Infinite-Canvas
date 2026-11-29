@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Modal, Spin } from "antd";
 import { Gauge } from "lucide-react";
 
 import { LOCAL_GATEWAY_BASE_URL } from "@/constant/app-mode";
+import { ComfyUIStatusDot } from "@/components/canvas/canvas-model-empty-state";
+import { resolveComfyUIStatusPhase, type ComfyUIStatus } from "@/hooks/use-local-gateway-sync";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useThemeStore } from "@/stores/use-theme-store";
 
@@ -22,6 +24,7 @@ type SystemStats = {
     gpuStale?: boolean;
     ram: { totalBytes: number; usedBytes: number; freeBytes: number };
     comfy: { url: string; reachable: boolean };
+    setup?: { phase?: string; counts?: { available?: number; unavailable?: number; total?: number } };
     restartAvailable: boolean;
     lastOOM: { at: string; message: string } | null;
 };
@@ -100,6 +103,12 @@ export function CanvasSystemStatus() {
     const vramPercent = gpu ? percent(gpu.memoryUsedMb, gpu.memoryTotalMb) : 0;
     const ramPercent = stats ? percent(stats.ram.usedBytes, stats.ram.totalBytes) : 0;
     const oom = stats?.lastOOM;
+    // 顶栏状态点复用这份统计，不再单独轮询网关。
+    const comfyStatus = useMemo<ComfyUIStatus>(() => {
+        const reachable = typeof stats?.comfy?.reachable === "boolean" ? stats.comfy.reachable : null;
+        const total = typeof stats?.setup?.counts?.total === "number" ? stats.setup.counts.total : null;
+        return { phase: resolveComfyUIStatusPhase(reachable, total), reachable, total, restartAvailable: Boolean(stats?.restartAvailable) };
+    }, [stats]);
 
     const freeMemory = async () => {
         setFreeing(true);
@@ -151,6 +160,7 @@ export function CanvasSystemStatus() {
                 <span>{gpu ? `显存 ${vramGb(gpu.memoryUsedMb)}/${vramGb(gpu.memoryTotalMb)}G` : "显存 --"}</span>
                 <span className="hidden opacity-40 lg:inline">·</span>
                 <span className="hidden lg:inline">内存 {stats ? `${gb(stats.ram.usedBytes)}/${gb(stats.ram.totalBytes)}G` : "--"}</span>
+                <ComfyUIStatusDot status={comfyStatus} className="ml-0.5" />
                 {oom ? <span className="size-1.5 rounded-full" style={{ background: "#dc2626" }} title="最近发生过 OOM" /> : null}
             </button>
             <Modal title="系统资源" open={open} onCancel={() => setOpen(false)} footer={null} centered width={440} destroyOnHidden>

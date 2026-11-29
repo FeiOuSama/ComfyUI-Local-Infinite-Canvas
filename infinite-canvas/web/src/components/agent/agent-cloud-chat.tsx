@@ -12,7 +12,7 @@ import { AgentChatComposer } from "./agent-chat-composer";
 import { AgentChatMessage, AgentPendingToolCard, type AgentChatAttachment, type AgentChatMessageItem } from "./agent-chat-message";
 import { isSiteTool, runSiteTool } from "@/lib/agent/agent-site-tools";
 import { summarizeCanvasAgentOps, type CanvasAgentOp } from "@/lib/canvas/canvas-agent-ops";
-import addFreeWorkflowSkill from "../../../../.agents/skills/add-free-workflow/SKILL.md?raw";
+import addFreeWorkflowSkill from "virtual:add-free-workflow-skill";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useEffectiveCardSkin } from "@/lib/canvas/use-canvas-theme";
 import { readImageMeta } from "@/lib/image-utils";

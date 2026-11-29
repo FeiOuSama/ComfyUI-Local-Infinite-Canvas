@@ -1,0 +1,22 @@
+# Rust
+target/
+# Cargo.lock 故意入库：Tauri 应用二进制，依赖需锁定才能可重复构建
+
+# Node
+node_modules/
+npm-cache/
+dist/
+dist-ssr/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo

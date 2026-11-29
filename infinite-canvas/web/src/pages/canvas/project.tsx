@@ -1321,8 +1321,29 @@ function InfiniteCanvasPage() {
     }, [nodes, size.height, size.width, viewport.k, viewport.x, viewport.y]);
 
     const visibleNodes = useMemo(
-        () => nodes.filter((node) => node.position.x + node.width > viewBounds.left && node.position.x < viewBounds.right && node.position.y + node.height > viewBounds.top && node.position.y < viewBounds.bottom),
-        [nodes, viewBounds],
+        () => nodes.filter((node) => {
+            const isExpanded = expandedBatchNodeIds.has(node.id);
+            const imageCount = node.metadata?.images?.length || 0;
+            const isBatch = imageCount > 1;
+            
+            // 展开时计算实际占用空间:按最多 4 列网格布局,每张间隔 18px
+            let effectiveWidth = node.width;
+            let effectiveHeight = node.height;
+            if (isExpanded && isBatch) {
+                const columns = Math.min(imageCount, 4);
+                const rows = Math.ceil(imageCount / columns);
+                effectiveWidth = columns * (node.width + 18) - 18;
+                effectiveHeight = rows * (node.height + 18) - 18;
+            }
+            
+            return (
+                node.position.x + effectiveWidth > viewBounds.left &&
+                node.position.x < viewBounds.right &&
+                node.position.y + effectiveHeight > viewBounds.top &&
+                node.position.y < viewBounds.bottom
+            );
+        }),
+        [nodes, viewBounds, expandedBatchNodeIds],
     );
 
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);

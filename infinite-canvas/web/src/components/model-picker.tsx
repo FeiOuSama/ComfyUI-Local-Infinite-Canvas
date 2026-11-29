@@ -1,8 +1,11 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { Cpu, Layers, ScanText } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 import i18n from "@/i18n";
+import { CanvasModelEmptyStatePicker } from "@/components/canvas/canvas-model-empty-state";
+import { LOCAL_ONLY } from "@/constant/app-mode";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { customWorkflowModelValue, useCustomWorkflowStore } from "@/stores/use-custom-workflow-store";
@@ -41,7 +44,8 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
         [capability, config, extraOptions, value],
     );
     const current = value || "";
-    const pickerPlaceholder = placeholder || t("settingsPanels.model.select");
+    const pickerPlaceholder = modelPickerPlaceholder(t, capability, placeholder);
+    const pickerHint = modelPickerHint(t, capability);
     const optionLabel = (model: string) => extraOptions.find((option) => option.value === model)?.label || modelOptionLabel(config, model);
     const currentExtra = extraOptions.find((option) => option.value === current);
 
@@ -53,12 +57,16 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
         return () => window.removeEventListener("model-picker-open", closeOtherPicker);
     }, [pickerId]);
 
+    // 本地构建下没有模型时不再跳配置弹窗，改为就地给出空状态卡；云端构建保持原有下拉行为。
+    if (LOCAL_ONLY && !options.length) {
+        return <CanvasModelEmptyStatePicker capability={capability} label={pickerPlaceholder} hint={pickerHint} triggerClassName={cn(fullWidth ? "w-full min-w-0 justify-start" : "min-w-[9rem] justify-start", className)} onOpenConfig={onMissingConfig} />;
+    }
+
     return (
         <Select
             open={open}
             value={current}
             onOpenChange={(nextOpen) => {
-                if (nextOpen && !options.length && config.channelMode === "local") onMissingConfig?.();
                 if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
                 setOpen(nextOpen);
             }}
@@ -73,7 +81,7 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
                 )}
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
-                title={current ? optionLabel(current) : pickerPlaceholder}
+                title={current ? `${optionLabel(current)} · ${pickerHint}` : pickerHint}
             >
                 {currentExtra ? <ScanText className="size-4 shrink-0 opacity-70" /> : <ModelIcon model={current} />}
                 <span className="canvas-model-picker-text min-w-0 flex-1 truncate text-left">{current ? optionLabel(current) : pickerPlaceholder}</span>
@@ -117,7 +125,20 @@ export function ModelPicker({ config, value, onChange, capability, className, fu
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
     const label = capability ? i18n.t(`settingsPanels.model.capabilities.${capability}`) : "";
     if (capability && config.models.length) return i18n.t("settingsPanels.model.assign", { capability: label });
-    return config.models.length ? i18n.t("settingsPanels.model.noMatch", { capability: label }) : i18n.t("settingsPanels.model.addFirst");
+    if (config.models.length) return i18n.t("settingsPanels.model.noMatch", { capability: label });
+    // 云端渠道的模型要手动添加；本地模式走空状态卡，不到这里。
+    return i18n.t("settingsPanels.model.addFirst");
+}
+
+/** 按能力给按钮一个自解释的文案，例如“选择生图模型”。 */
+function modelPickerPlaceholder(t: TFunction, capability?: ModelCapability, override?: string) {
+    if (override) return override;
+    return capability ? t("settingsPanels.model.selectFor", { capability: t(`settingsPanels.model.capabilities.${capability}`) }) : t("settingsPanels.model.select");
+}
+
+/** 悬浮说明讲“选它有什么用”，不复述按钮文字。 */
+function modelPickerHint(t: TFunction, capability?: ModelCapability) {
+    return capability ? t(`settingsPanels.model.hints.${capability}`) : t("settingsPanels.model.hint");
 }
 
 function ModelLabel({ config, model }: { config: AiConfig; model: string }) {
@@ -159,6 +180,7 @@ type LevelPickerProps = {
 
 /** 一级下拉：只选工作流；变体归到其所属工作流下。 */
 export function WorkflowModelPicker({ config, value, onChange, capability, className, fullWidth = false, placeholder, onMissingConfig }: LevelPickerProps & { capability?: ModelCapability }) {
+    const { t } = useTranslation();
     const customWorkflows = useCustomWorkflowStore((state) => state.workflows);
     const options = useMemo<LevelOption[]>(() => {
         const custom = customWorkflows
@@ -172,7 +194,13 @@ export function WorkflowModelPicker({ config, value, onChange, capability, class
         return [...custom, ...builtIn];
     }, [config, capability, customWorkflows, value]);
     const selected = useMemo(() => workflowModelValue(config, value) || value, [config, value]);
-    return <LevelSelect value={selected} options={options} onChange={onChange} className={className} fullWidth={fullWidth} placeholder={placeholder || i18n.t("settingsPanels.model.select")} onMissingConfig={onMissingConfig} icon="workflow" width="w-72" />;
+    const levelPlaceholder = modelPickerPlaceholder(t, capability, placeholder);
+    const levelHint = modelPickerHint(t, capability);
+    // 本地构建下没有工作流时不再跳配置弹窗，改为就地给出空状态卡；云端构建保持原有下拉行为。
+    if (LOCAL_ONLY && !options.length) {
+        return <CanvasModelEmptyStatePicker capability={capability} label={levelPlaceholder} hint={levelHint} triggerClassName={cn(fullWidth ? "w-full min-w-0 justify-start" : "min-w-[8.5rem] justify-start", className)} onOpenConfig={onMissingConfig} />;
+    }
+    return <LevelSelect config={config} capability={capability} value={selected} options={options} onChange={onChange} className={className} fullWidth={fullWidth} placeholder={levelPlaceholder} hint={levelHint} onMissingConfig={onMissingConfig} icon="workflow" width="w-72" />;
 }
 
 /** 二级下拉：同一工作流内切换默认底模 / 底模变体。 */
@@ -188,26 +216,32 @@ export function BaseModelPicker({ config, value, onChange, className, fullWidth 
         [config, value, t],
     );
     if (options.length < 2) return null;
-    return <LevelSelect value={value} options={options} onChange={onChange} className={className} fullWidth={fullWidth} placeholder={placeholder || t("settingsPanels.model.select")} icon="base" width="w-64" />;
+    return <LevelSelect config={config} value={value} options={options} onChange={onChange} className={className} fullWidth={fullWidth} placeholder={placeholder || t("settingsPanels.model.select")} hint={modelPickerHint(t, undefined)} icon="base" width="w-64" />;
 }
 
 function LevelSelect({
+    config,
+    capability,
     value,
     options,
     onChange,
     className,
     fullWidth,
     placeholder,
+    hint,
     onMissingConfig,
     icon,
     width,
 }: {
+    config: AiConfig;
+    capability?: ModelCapability;
     value: string;
     options: LevelOption[];
     onChange: (model: string) => void;
     className?: string;
     fullWidth?: boolean;
     placeholder: string;
+    hint: string;
     onMissingConfig?: () => void;
     icon: "workflow" | "base";
     width: string;
@@ -246,7 +280,7 @@ function LevelSelect({
                 )}
                 onMouseDown={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
-                title={label}
+                title={current ? `${label} · ${hint}` : hint}
             >
                 {icon === "workflow" ? <Cpu className="size-3.5 shrink-0 opacity-70" /> : <Layers className="size-3.5 shrink-0 opacity-70" />}
                 <span className={cn("canvas-model-picker-text min-w-0 flex-1 truncate text-left", customSelected && "font-medium text-[#2563eb] dark:text-[#8ab4f8]")}>{label}</span>
@@ -272,7 +306,7 @@ function LevelSelect({
                     ))
                 ) : (
                     <SelectItem value="__empty__" disabled>
-                        {placeholder}
+                        {emptyModelLabel(config, capability)}
                     </SelectItem>
                 )}
             </SelectContent>

@@ -6,7 +6,8 @@ import { useTranslation } from "react-i18next";
 
 import { ModelPicker, WorkflowModelPicker } from "@/components/model-picker";
 import { imageAspectOptions } from "@/components/image-settings-panel";
-import { LOCAL_ONLY } from "@/constant/app-mode";
+import { LOCAL_GATEWAY_CHANNEL_ID, LOCAL_ONLY } from "@/constant/app-mode";
+import { useComfyUIStatus } from "@/hooks/use-local-gateway-sync";
 import { DSH_EMBEDDED } from "@/constant/runtime-config";
 import { videoResolutionOptions } from "@/components/video-settings-panel";
 import { ChannelEditorDrawer } from "@/components/layout/channel-editor-drawer";
@@ -63,6 +64,9 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
     const { message, modal } = App.useApp();
     const { i18n, t } = useTranslation();
     const configInputRef = useRef<HTMLInputElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
+    // 这个面板既可能挂在配置弹窗里，也可能是 /config 路由的独立页面。
+    const [panelInModal, setPanelInModal] = useState(false);
     const [activeTab, setActiveTab] = useState<ConfigTabKey>(initialTab);
     const [editingChannelId, setEditingChannelId] = useState("");
     const [cloudApiEditorOpen, setCloudApiEditorOpen] = useState(false);
@@ -95,6 +99,9 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
     const agentAvatarEnabled = useThemeStore((state) => state.agentAvatarEnabled);
     const setAgentAvatarEnabled = useThemeStore((state) => state.setAgentAvatarEnabled);
     const webdav = useConfigStore((state) => state.webdav);
+    const isConfigOpen = useConfigStore((state) => state.isConfigOpen);
+    // 弹窗打开或面板独立可见（/config 路由）时才轮询网关状态。
+    const { status: comfyStatus } = useComfyUIStatus(10000, LOCAL_ONLY && (!panelInModal || isConfigOpen));
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const addPromptCloudApi = useConfigStore((state) => state.addPromptCloudApi);
     const updatePromptCloudApi = useConfigStore((state) => state.updatePromptCloudApi);
@@ -111,6 +118,23 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
     const locale = i18n.resolvedLanguage as AppLocale;
     const imageResolutionOptions = mediaScaleOptions.map((value) => ({ value, label: value === "auto" ? t("settingsPanels.common.auto") : value.toUpperCase() }));
     useEffect(() => setActiveTab(initialTab), [initialTab]);
+    useEffect(() => {
+        setPanelInModal(Boolean(panelRef.current?.closest(".ant-modal")));
+    }, []);
+
+    // 本地渠道的状态标签：区分“ComfyUI 没连上”和“连上了但没有工作流”。
+    const channelStatusTag = (channel: ModelChannel) => {
+        if (!LOCAL_ONLY) return null;
+        // 只认本地网关渠道：按 baseUrl 判断会把用户自建的 Ollama/LM Studio 也算进来。
+        if (channel.id !== LOCAL_GATEWAY_CHANNEL_ID) return null;
+        if (comfyStatus.phase === "offline") {
+            return <span className="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">{t("config.channels.comfyOffline")}</span>;
+        }
+        if (!channel.models.length && (comfyStatus.phase === "no-workflow" || comfyStatus.phase === "ready")) {
+            return <span className="shrink-0 rounded-full border border-stone-300 bg-stone-100 px-2 py-0.5 text-[10px] text-stone-600 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300">{t("config.channels.noWorkflow")}</span>;
+        }
+        return null;
+    };
 
     const saveConfig = (nextConfig: AiConfig) => {
         (Object.keys(nextConfig) as Array<keyof AiConfig>).forEach((key) => updateConfig(key, nextConfig[key]));
@@ -348,7 +372,7 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
     return (
         <>
             {!LOCAL_ONLY ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3 dark:border-stone-800">
+                <div ref={panelRef} className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 pb-3 dark:border-stone-800">
                     <div className="text-xs text-stone-500">{t("config.fileSecurity")}</div>
                     <div className="flex gap-2">
                         <Button icon={<Upload className="size-4" />} onClick={() => configInputRef.current?.click()}>
@@ -361,7 +385,7 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                     </div>
                 </div>
             ) : (
-                <div className="border-b border-stone-200 pb-3 text-xs text-stone-500 dark:border-stone-800">配置只保存在本机浏览器。</div>
+                <div ref={panelRef} className="border-b border-stone-200 pb-3 text-xs text-stone-500 dark:border-stone-800">配置只保存在本机浏览器。</div>
             )}
             <Tabs
                 activeKey={activeTab}
@@ -385,8 +409,11 @@ export function AppConfigPanel({ showDoneButton = false, initialTab = "channels"
                                         <div key={channel.id} className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 px-4 py-3 dark:border-stone-800">
                                             <div className="min-w-0">
                                                 <div className="truncate text-sm font-semibold">{channel.name || t("config.channels.unnamed")}</div>
-                                                <div className="mt-1 truncate text-xs text-stone-500">
-                                                    {LOCAL_ONLY ? "本地网关" : apiFormatLabel(channel.apiFormat)} · {t("config.channels.modelCount", { count: channel.models.length })} · {channel.baseUrl || t("config.channels.missingUrl")}
+                                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-500">
+                                                    <span className="truncate">{LOCAL_ONLY ? "本地网关" : apiFormatLabel(channel.apiFormat)} ·</span>
+                                                    <span className="shrink-0">{t("config.channels.modelCount", { count: channel.models.length })}</span>
+                                                    {channelStatusTag(channel)}
+                                                    <span className="truncate">· {channel.baseUrl || t("config.channels.missingUrl")}</span>
                                                 </div>
                                             </div>
                                             <div className="flex shrink-0 gap-2">
