@@ -1,5 +1,11 @@
 /// <reference types="vite/client" />
 
+declare module "virtual:add-free-workflow-skill" {
+    // 技能正文来自本机 .agents 资产，缺失时为空字符串。
+    const skillText: string;
+    export default skillText;
+}
+
 declare const __APP_VERSION__: string;
 declare const __APP_RELEASES__: import("@/lib/release").ReleaseInfo[];
 

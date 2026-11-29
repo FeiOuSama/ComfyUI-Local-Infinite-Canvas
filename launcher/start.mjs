@@ -392,6 +392,20 @@ function pythonWorks(file) {
   return ok;
 }
 
+// 只认真正的 ComfyUI 主程序：同目录有 ComfyUI 的标志模块，或 main.py 文本里提到 ComfyUI。
+// 否则同盘扫描会把 PyCharm 之类同名示例脚本当成 ComfyUI 安装。
+const COMFY_MAIN_MARKERS = ["folder_paths.py", "nodes.py", "comfyui_version.py"];
+function isComfyMainPy(candidate) {
+  if (!isFile(candidate)) return false;
+  const base = path.dirname(candidate);
+  if (COMFY_MAIN_MARKERS.some((name) => isFile(path.join(base, name)))) return true;
+  try {
+    return /ComfyUI/i.test(fs.readFileSync(candidate, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 function comfyInstallInfo(dir) {
   if (!dir || !isDir(dir)) return null;
   const mainCandidates = [
@@ -399,7 +413,7 @@ function comfyInstallInfo(dir) {
     path.join(dir, "main.py"),
     path.join(dir, "resources", "ComfyUI", "main.py"),
   ];
-  const mainPy = mainCandidates.find((candidate) => isFile(candidate)) || "";
+  const mainPy = mainCandidates.find((candidate) => isComfyMainPy(candidate)) || "";
   const pythonCandidates = [
     path.join(dir, "python_embeded", "python.exe"),
     path.join(dir, "python_embedded", "python.exe"),
@@ -416,6 +430,11 @@ function comfyInstallInfo(dir) {
     path.join(dir, "..", "env", "Scripts", "python.exe"),
     path.join(dir, "..", "python_embeded", "python.exe"),
     mainPy ? path.join(path.dirname(mainPy), "..", "python_embeded", "python.exe") : "",
+    // ComfyUI Desktop 安装布局：代码根自带 .venv，外层还有桌面版引导用的 standalone-env。
+    mainPy ? path.join(path.dirname(mainPy), ".venv", "Scripts", "python.exe") : "",
+    mainPy ? path.join(path.dirname(mainPy), ".venv", "python.exe") : "",
+    path.join(dir, "standalone-env", "python.exe"),
+    path.join(dir, "standalone-env", "Scripts", "python.exe"),
   ].filter(Boolean);
   const pythonExe = pythonCandidates.find((candidate) => isFile(candidate) && pythonWorks(candidate)) || pythonCandidates.find((candidate) => isFile(candidate)) || "";
   const scripts = [];
@@ -429,7 +448,7 @@ function comfyInstallInfo(dir) {
       /* 读不到就跳过 */
     }
   };
-  let electronExe = [path.join(dir, "ComfyUI.exe"), path.join(dir, "ComfyUI Desktop.exe")].find((candidate) => isFile(candidate)) || "";
+  let electronExe = [path.join(dir, "ComfyUI.exe"), path.join(dir, "ComfyUI Desktop.exe"), path.join(dir, "Comfy Desktop.exe")].find((candidate) => isFile(candidate)) || "";
   try {
     const entries = fs.readdirSync(dir, { withFileTypes: true });
     const rank = (name) => (/^run_nvidia_gpu\.bat$/i.test(name) ? 0 : /^run.*\.(bat|cmd)$/i.test(name) ? 1 : /(启动|一键|开始|start|launch)/i.test(name) ? 2 : 3);
@@ -448,7 +467,7 @@ function comfyInstallInfo(dir) {
       for (const entry of bats) pushScript(path.join(base, entry.name));
     }
     if (!electronExe) {
-      const exe = entries.find((entry) => entry.isFile() && /\.exe$/i.test(entry.name) && /comfy/i.test(entry.name));
+      const exe = entries.find((entry) => entry.isFile() && /\.exe$/i.test(entry.name) && /comfy/i.test(entry.name) && !/canvas-launcher/i.test(entry.name));
       if (exe) electronExe = path.join(dir, exe.name);
     }
   } catch {
@@ -478,7 +497,8 @@ function resolveLaunchPlan(install) {
   if (install.electronExe) return { kind: "desktop", file: install.electronExe, cwd: install.dir };
   // 整合包的 bat 往往带了必要的启动参数/环境变量，能跑就优先用；python 直启只作兜底。
   if (install.scripts?.length) return { kind: "script", file: install.scripts[0], cwd: path.dirname(install.scripts[0]) };
-  if (install.pythonExe && install.mainPy) return { kind: "python", file: install.pythonExe, mainPy: install.mainPy, cwd: install.dir };
+  // 代码根才是 ComfyUI 的工作目录：models/user/custom_nodes 都在 main.py 旁边，cwd 错了会另建空目录。
+  if (install.pythonExe && install.mainPy) return { kind: "python", file: install.pythonExe, mainPy: install.mainPy, cwd: path.dirname(install.mainPy) };
   return null;
 }
 
@@ -507,6 +527,9 @@ function findComfyInstall(cfg) {
     "E:\\ComfyUI",
     "E:\\ComfyUI_windows_portable",
     "E:\\ComfyUI\\ComfyUI",
+    // ComfyUI Desktop：安装目录里代码根在 ComfyUI 子目录，桌面外壳在 Program Files 下。
+    path.join("D:\\", "Comfy-Desktop", "ComfyUI-Installs", "ComfyUI"),
+    path.join("D:\\", "Program Files", "comfyui", "Comfy Desktop"),
   ].filter(Boolean);
 
   const seen = new Set();
@@ -589,7 +612,11 @@ function spawnComfy(plan, port = COMFY_PORT_FIRST) {
   const options = { cwd: plan.cwd, detached: true, stdio: "ignore", windowsHide: plan.kind !== "script" };
   let child;
   if (plan.kind === "python") {
-    child = spawn(plan.file, [plan.mainPy, "--port", String(port), "--listen", "127.0.0.1"], options);
+    child = spawn(plan.file, [plan.mainPy, "--port", String(port), "--listen", "127.0.0.1"], {
+      ...options,
+      // Windows 中文环境控制台默认 GBK，ComfyUI 启动日志里的 emoji 会让 print 直接崩（UnicodeEncodeError）。
+      env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1", PYTHONUNBUFFERED: "1" },
+    });
   } else if (plan.kind === "desktop") {
     child = spawn(plan.file, [], { ...options, windowsHide: false });
   } else {

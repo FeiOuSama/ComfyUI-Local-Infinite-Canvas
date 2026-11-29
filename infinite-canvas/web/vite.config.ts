@@ -41,11 +41,31 @@ function localPluginsManifest(): Plugin {
     };
 }
 
+// agent-cloud-chat.tsx 以 ?raw 方式引用 .agents/skills 下的技能正文。
+// 该目录是本机资产、从未进过 git，缺失时用虚拟模块兜底，避免整个构建挂掉。
+const ADD_FREE_WORKFLOW_SKILL_ID = "virtual:add-free-workflow-skill";
+const addFreeWorkflowSkillFile = resolve(appRoot, "infinite-canvas/.agents/skills/add-free-workflow/SKILL.md");
+
+function addFreeWorkflowSkillPlugin(): Plugin {
+    const resolvedId = `\0${ADD_FREE_WORKFLOW_SKILL_ID}`;
+    return {
+        name: "add-free-workflow-skill",
+        resolveId(id) {
+            return id === ADD_FREE_WORKFLOW_SKILL_ID ? resolvedId : null;
+        },
+        load(id) {
+            if (id !== resolvedId) return null;
+            const text = existsSync(addFreeWorkflowSkillFile) ? readFileSync(addFreeWorkflowSkillFile, "utf8") : "";
+            return `export default ${JSON.stringify(text)};`;
+        },
+    };
+}
+
 export default defineConfig({
     base: process.env.VITE_BASE || "/",
     // 重新构建时保留旧 hash 资源，已打开的页面不会被新包打断（刷新后走新入口）。
     build: { emptyOutDir: false },
-    plugins: [react(), localPluginsManifest()],
+    plugins: [react(), localPluginsManifest(), addFreeWorkflowSkillPlugin()],
     server: {
         host: "127.0.0.1",
         port: 5199,

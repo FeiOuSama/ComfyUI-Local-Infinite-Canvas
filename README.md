@@ -20,7 +20,7 @@
 ## 架构
 
 ```text
-start-local.bat
+start.bat
   └─ launcher/start.mjs
        ├─ ComfyUI        :8188   检测 / 接管 / 拉起
        ├─ comfyui-gateway:8190   OpenAI 兼容网关 + 任务/预览/系统接口
@@ -39,7 +39,8 @@ infinite-canvas/      基于 Infinite Canvas v0.20.0 的本地修改版（MIT）
   web/public/plugins/ 本地 LoRA / ComfyUI 参数插件
 comfyui-gateway/      Node.js + Express 本地网关（工作流注册表、绑定、任务、预览）
 launcher/             启动器（检测/接管 ComfyUI、拉起网关、托管画布）
-start-local.bat       Windows 一键启动
+comfyui-canvas-launcher/  Tauri 2.0 图形启动器源码
+start.bat             Windows 一键启动
 ```
 
 ## 环境要求
@@ -55,7 +56,7 @@ start-local.bat       Windows 一键启动
 ### 方式 A：使用完整发布包
 
 1. 解压完整包（自带 Node、网关依赖、随包节点和少量 VAE/LoRA；v0.23.1 完整包还带画布修复助手的工作区与构建依赖；v0.24.0 额外带 Krea2 四视图 LoRA）。
-2. 双击 `start-local.bat`。
+2. 双击 `start.bat`。
 3. 打开启动器打印的画布地址；默认 `http://127.0.0.1:3000`，3000 被占用时自动使用 3001–3010。
 4. 首次启动按提示安装缺失资源；进画布后点右上角「配置」确认 ComfyUI 连接。
 
@@ -77,7 +78,7 @@ cd ..\..
 copy launcher\config.example.json launcher\config.json
 
 :: 4. 一键启动
-start-local.bat
+start.bat
 ```
 
 启动器会检测 `8188` 和常见 ComfyUI 目录；找到后接管或拉起 ComfyUI，启动网关，并在 `http://127.0.0.1:3000` 托管画布。首次发现 ComfyUI 后会把路径写入 `launcher/config.json`。
@@ -111,6 +112,13 @@ v0.23.1 完整包内置「画布修复助手」卡片。它不是只读问答：
 - `gatewayPublicHost`：写进前端 `config.js` 的对外可达网关地址；留空等于 `127.0.0.1`。
 - `corsOrigins`：允许跨域调用网关的画布来源，逗号分隔，不支持通配符。
 - 网关 `/api` 和 `/admin` 默认没有鉴权；显式设置 `GATEWAY_TOKEN` 后，`/api/*` 与 `/admin` 会校验 `x-gateway-token`。放开监听后只限可信内网，并配合防火墙限制来源，**不要映射到公网**。跨机使用前先读下方「安全提示」。
+
+## 图形化启动器
+
+- 根目录的 `comfyui-canvas-launcher.exe` 是基于 Tauri 2.0 的图形启动器：双击即可拉起 ComfyUI / 网关 / 画布，并提供服务状态显示、托盘常驻、一键打开画布。
+- 根目录的 `start.bat` 是它的批处理入口，双击等价于直接启动图形启动器。
+- 源码在 `comfyui-canvas-launcher/`；构建脚本为 `comfyui-canvas-launcher/build.bat`，部署脚本为 `comfyui-canvas-launcher/deploy.bat`。
+- 详细说明见仓库根目录的 [`LAUNCHER.md`](LAUNCHER.md)。
 
 ## 网关
 

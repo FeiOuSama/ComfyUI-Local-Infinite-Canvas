@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { isLocalGatewayUrl, LOCAL_GATEWAY_BASE_URL, LOCAL_GATEWAY_MODELS, LOCAL_ONLY } from "@/constant/app-mode";
 import { fetchFreeWorkflow } from "@/services/api/free-workflow";
@@ -8,6 +8,9 @@ import { useCustomWorkflowStore } from "@/stores/use-custom-workflow-store";
 
 const SYNC_INTERVAL_MS = 8000;
 const REQUEST_TIMEOUT_MS = 4000;
+
+/** 网关根地址：/api/system/* 这类接口不在 /v1 之下。 */
+export const LOCAL_GATEWAY_ROOT_URL = LOCAL_GATEWAY_BASE_URL.replace(/\/v1\/?$/, "");
 
 function syncableCapability(name: string): ModelCapability | null {
     const capability = guessCapability(name);
@@ -172,4 +175,63 @@ export function useLocalGatewaySync() {
             if (timer) window.clearTimeout(timer);
         };
     }, []);
+}
+
+/** 网关侧的 ComfyUI 状态：用来区分“ComfyUI 没跑”和“连上了但没有工作流”。 */
+export type ComfyUIStatusPhase = "loading" | "ready" | "offline" | "no-workflow" | "unknown";
+
+export type ComfyUIStatus = {
+    phase: ComfyUIStatusPhase;
+    reachable: boolean | null;
+    total: number | null;
+    restartAvailable: boolean;
+};
+
+const UNKNOWN_COMFYUI_STATUS: ComfyUIStatus = { phase: "unknown", reachable: null, total: null, restartAvailable: false };
+
+/** 由“ComfyUI 是否可达 + 网关发现的工作流数”推出状态；顶栏与空状态卡共用，避免两处逻辑漂移。 */
+export function resolveComfyUIStatusPhase(reachable: boolean | null, total: number | null): ComfyUIStatusPhase {
+    if (reachable === false) return "offline";
+    if (reachable === true) return total === null ? "unknown" : total === 0 ? "no-workflow" : "ready";
+    return "unknown";
+}
+
+/** 读取网关统计接口；取不到就按“未知”处理，不误报成 ComfyUI 未运行。 */
+export async function fetchComfyUIStatus(): Promise<ComfyUIStatus> {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+        const response = await fetch(`${LOCAL_GATEWAY_ROOT_URL}/api/system/stats`, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) return UNKNOWN_COMFYUI_STATUS;
+        const payload = (await response.json()) as { comfy?: { reachable?: unknown }; setup?: { counts?: { total?: unknown } }; restartAvailable?: unknown };
+        const reachable = typeof payload.comfy?.reachable === "boolean" ? payload.comfy.reachable : null;
+        const total = typeof payload.setup?.counts?.total === "number" ? payload.setup.counts.total : null;
+        return { phase: resolveComfyUIStatusPhase(reachable, total), reachable, total, restartAvailable: payload.restartAvailable === true };
+    } catch {
+        return UNKNOWN_COMFYUI_STATUS;
+    } finally {
+        window.clearTimeout(timeout);
+    }
+}
+
+/** 轮询网关统计接口：空状态卡与配置弹窗共用同一份 ComfyUI 状态。 */
+export function useComfyUIStatus(pollMs = 10000, enabled = true) {
+    const [status, setStatus] = useState<ComfyUIStatus>({ phase: "loading", reachable: null, total: null, restartAvailable: false });
+    const refresh = useCallback(() => {
+        void fetchComfyUIStatus().then(setStatus);
+    }, []);
+    useEffect(() => {
+        if (!enabled) return;
+        void fetchComfyUIStatus().then(setStatus);
+        const timer = window.setInterval(() => {
+            if (document.visibilityState !== "hidden") void fetchComfyUIStatus().then(setStatus);
+        }, pollMs);
+        return () => window.clearInterval(timer);
+    }, [pollMs, enabled]);
+    return { status, refresh };
+}
+
+/** 网关重启或工作流变更后，立刻重新同步一次模型列表。 */
+export function refreshLocalGatewayModels() {
+    window.dispatchEvent(new CustomEvent("local-gateway-refresh-models"));
 }
